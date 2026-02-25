@@ -1,0 +1,33 @@
+{
+  "name": "erzeugergemeinschaft-erp",
+  "version": "1.0.0",
+  "description": "Webbasiertes ERP-System für Erzeugergemeinschaft – Kartoffel & Gemüse",
+  "main": "src/index.js",
+  "scripts": {
+    "start":          "node src/index.js",
+    "dev":            "nodemon src/index.js",
+    "build":          "node scripts/db-init.js",
+    "db:init":        "node scripts/db-init.js",
+    "db:init:psql":   "psql -U $DB_USER -d $DB_NAME -f db/schema.sql",
+    "db:reset":       "psql -U $DB_USER -c 'DROP DATABASE IF EXISTS erzeuger; CREATE DATABASE erzeuger;' && npm run db:init:psql"
+  },
+  "dependencies": {
+    "bcrypt":    "^5.1.1",
+    "cors":      "^2.8.5",
+    "dotenv":    "^16.4.5",
+    "express":   "^4.19.2",
+    "helmet":    "^7.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "morgan":    "^1.10.0",
+    "pg":        "^8.12.0",
+    "pdfkit":    "^0.15.0"
+  },
+  "devDependencies": {
+    "nodemon":   "^3.1.4"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": ["erzeugergemeinschaft", "erp", "lager", "abrechnung", "kartoffeln"],
+  "license": "UNLICENSED"
+}

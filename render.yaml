@@ -1,0 +1,47 @@
+## ============================================================
+## Render Blueprint – Erzeugergemeinschaft ERP
+## Docs: https://render.com/docs/blueprint-spec
+## ============================================================
+
+services:
+  # ──────────────────────────────────────────────────────────
+  # Web-Anwendung (Node.js / Express)
+  # ──────────────────────────────────────────────────────────
+  - type: web
+    name: erzeuger-erp
+    runtime: node
+    plan: starter          # kostenloses Tier möglich, für Produktion: "standard"
+    region: frankfurt      # EU-Region (empfohlen für DE-Kunden)
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+
+    envVars:
+      - key: NODE_ENV
+        value: production
+
+      - key: PORT
+        value: 10000          # Render weist intern Port 10000 zu
+
+      - key: JWT_SECRET
+        generateValue: true   # Render generiert automatisch einen sicheren Zufallswert
+
+      - key: DATABASE_URL
+        fromDatabase:
+          name: erzeuger-db
+          property: connectionString
+
+      # Optional: CORS auf die Render-Domain beschränken
+      # - key: CORS_ORIGIN
+      #   value: https://erzeuger-erp.onrender.com
+
+databases:
+  # ──────────────────────────────────────────────────────────
+  # PostgreSQL-Datenbank
+  # ──────────────────────────────────────────────────────────
+  - name: erzeuger-db
+    databaseName: erzeuger
+    user: erzeuger_user
+    plan: free              # für Produktion: "starter" (persistente Daten)
+    region: frankfurt
+    postgresMajorVersion: "16"
