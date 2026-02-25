@@ -115,6 +115,8 @@ function navigateTo(page) {
     'kunden': renderKunden,
     'produkte': renderProdukte,
     'preise': renderPreise,
+    'packstellen': renderPackstellen,
+    'lagerorte': renderLagerorte,
     'lagerbestand': renderLagerbestand,
     'lagerbuchung': renderLagerbuchung,
     'lagerbewegungen': renderLagerbewegungen,
@@ -404,6 +406,239 @@ async function savePreis() {
   try {
     await post('/stammdaten/preise', data);
     closeModal(); toast('Preis gespeichert'); navigateTo('preise');
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+// ============================================================
+// PACKSTELLEN
+// ============================================================
+
+async function renderPackstellen(el) {
+  try {
+    const packstellen = await get('/stammdaten/packstellen');
+    const aktive = packstellen.filter(p => p.aktiv);
+    const inaktive = packstellen.filter(p => !p.aktiv);
+    el.innerHTML = `
+      <div class="page-header">
+        <h2>🏭 Packstellen (${aktive.length})</h2>
+        <div class="page-actions">
+          <button class="btn btn-primary" onclick="neuePackstelle()">+ Neue Packstelle</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="table-container">
+          <table><thead><tr>
+            <th>Kürzel</th><th>Bezeichnung</th><th>Adresse</th><th>Status</th><th>Aktionen</th>
+          </tr></thead><tbody>
+          ${aktive.map(p => `<tr>
+            <td><strong>${p.kuerzel}</strong></td>
+            <td>${p.bezeichnung}</td>
+            <td>${p.adresse || '–'}</td>
+            <td><span class="badge badge-green">Aktiv</span></td>
+            <td>
+              <button class="btn btn-sm btn-secondary" onclick="editPackstelle(${p.id})">✏️ Bearbeiten</button>
+              <button class="btn btn-sm btn-danger" onclick="deactivatePackstelle(${p.id},'${p.bezeichnung}')">🔴 Deaktivieren</button>
+            </td>
+          </tr>`).join('')}
+          ${inaktive.map(p => `<tr style="opacity:0.5">
+            <td><strong>${p.kuerzel}</strong></td>
+            <td>${p.bezeichnung}</td>
+            <td>${p.adresse || '–'}</td>
+            <td><span class="badge">Inaktiv</span></td>
+            <td><button class="btn btn-sm btn-secondary" onclick="editPackstelle(${p.id})">✏️ Bearbeiten</button></td>
+          </tr>`).join('')}
+          </tbody></table>
+        </div>
+      </div>`;
+  } catch(e) { el.innerHTML = err(e); }
+}
+
+async function neuePackstelle() {
+  openModal('Neue Packstelle', `
+    <form id="packstelle-form" class="form-grid">
+      <div class="form-group"><label>Kürzel *</label><input name="kuerzel" required placeholder="z.B. PS-NORD"></div>
+      <div class="form-group"><label>Bezeichnung *</label><input name="bezeichnung" required placeholder="z.B. Packstelle Nord"></div>
+      <div class="form-group" style="grid-column:1/-1"><label>Adresse</label>
+        <input name="adresse" placeholder="Straße, PLZ Ort"></div>
+    </form>
+    <div class="mt-2">
+      <button class="btn btn-primary btn-block" onclick="savePackstelle()">Speichern</button>
+    </div>`);
+}
+
+async function savePackstelle() {
+  const data = Object.fromEntries(new FormData(document.getElementById('packstelle-form')));
+  try {
+    await post('/stammdaten/packstellen', data);
+    closeModal(); toast('Packstelle gespeichert'); navigateTo('packstellen');
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+async function editPackstelle(id) {
+  const packstellen = await get('/stammdaten/packstellen');
+  const p = packstellen.find(x => x.id === id);
+  if (!p) return;
+  openModal('Packstelle bearbeiten', `
+    <form id="packstelle-form" class="form-grid">
+      <div class="form-group"><label>Kürzel *</label><input name="kuerzel" value="${p.kuerzel}" required></div>
+      <div class="form-group"><label>Bezeichnung *</label><input name="bezeichnung" value="${p.bezeichnung}" required></div>
+      <div class="form-group" style="grid-column:1/-1"><label>Adresse</label>
+        <input name="adresse" value="${p.adresse || ''}"></div>
+      <div class="form-group"><label>Status</label>
+        <select name="aktiv">
+          <option value="true" ${p.aktiv ? 'selected' : ''}>Aktiv</option>
+          <option value="false" ${!p.aktiv ? 'selected' : ''}>Inaktiv</option>
+        </select></div>
+    </form>
+    <div class="mt-2">
+      <button class="btn btn-primary btn-block" onclick="updatePackstelle(${id})">Änderungen speichern</button>
+    </div>`);
+}
+
+async function updatePackstelle(id) {
+  const raw = Object.fromEntries(new FormData(document.getElementById('packstelle-form')));
+  const data = { ...raw, aktiv: raw.aktiv === 'true' };
+  try {
+    await put(`/stammdaten/packstellen/${id}`, data);
+    closeModal(); toast('Packstelle aktualisiert'); navigateTo('packstellen');
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+async function deactivatePackstelle(id, name) {
+  if (!confirm(`Packstelle "${name}" wirklich deaktivieren?`)) return;
+  try {
+    await apiFetch(`/stammdaten/packstellen/${id}`, { method: 'DELETE' });
+    toast('Packstelle deaktiviert'); navigateTo('packstellen');
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+// ============================================================
+// LAGERORTE
+// ============================================================
+
+async function renderLagerorte(el) {
+  try {
+    const [lagerorte, packstellen] = await Promise.all([
+      get('/lager/orte'),
+      get('/stammdaten/packstellen')
+    ]);
+    // Alle Lagerorte (inkl. inaktive) für die Verwaltung separat laden
+    const alleOrte = lagerorte; // GET /lager/orte liefert nur aktive; wir zeigen diese an
+
+    // Gruppierung nach Packstelle
+    const grouped = {};
+    packstellen.forEach(p => { grouped[p.id] = { packstelle: p, orte: [] }; });
+    alleOrte.forEach(o => {
+      if (grouped[o.packstelle_id]) grouped[o.packstelle_id].orte.push(o);
+    });
+
+    const rows = Object.values(grouped).filter(g => g.orte.length > 0 || g.packstelle.aktiv).map(g => `
+      <tr class="table-group-header">
+        <td colspan="5"><strong>🏭 ${g.packstelle.bezeichnung}</strong> (${g.packstelle.kuerzel})</td>
+      </tr>
+      ${g.orte.length === 0
+        ? `<tr><td colspan="5" class="text-muted" style="padding-left:2rem">Keine Lagerorte vorhanden</td></tr>`
+        : g.orte.map(o => `<tr>
+            <td style="padding-left:2rem">🗄️ ${o.bezeichnung}</td>
+            <td>${o.kapazitaet_kg ? fmt(o.kapazitaet_kg) + ' kg' : '–'}</td>
+            <td><span class="badge badge-green">Aktiv</span></td>
+            <td>
+              <button class="btn btn-sm btn-secondary" onclick="editLagerort(${o.id})">✏️ Bearbeiten</button>
+              <button class="btn btn-sm btn-danger" onclick="deactivateLagerort(${o.id},'${o.bezeichnung}')">🔴 Deaktivieren</button>
+            </td>
+          </tr>`).join('')
+      }`).join('');
+
+    el.innerHTML = `
+      <div class="page-header">
+        <h2>🗄️ Lagerorte (${alleOrte.length})</h2>
+        <div class="page-actions">
+          <button class="btn btn-primary" onclick="neuerLagerort()">+ Neuer Lagerort</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="table-container">
+          <table><thead><tr>
+            <th>Bezeichnung</th><th>Kapazität</th><th>Status</th><th>Aktionen</th>
+          </tr></thead><tbody>
+          ${rows || '<tr><td colspan="4" class="empty-state">Keine Lagerorte vorhanden</td></tr>'}
+          </tbody></table>
+        </div>
+      </div>`;
+  } catch(e) { el.innerHTML = err(e); }
+}
+
+async function neuerLagerort() {
+  const packstellen = await get('/stammdaten/packstellen');
+  const aktive = packstellen.filter(p => p.aktiv);
+  openModal('Neuer Lagerort', `
+    <form id="lagerort-form" class="form-grid">
+      <div class="form-group"><label>Packstelle *</label>
+        <select name="packstelle_id" required>
+          <option value="">– wählen –</option>
+          ${aktive.map(p => `<option value="${p.id}">${p.bezeichnung}</option>`).join('')}
+        </select></div>
+      <div class="form-group"><label>Bezeichnung *</label>
+        <input name="bezeichnung" required placeholder="z.B. Kühlhaus A"></div>
+      <div class="form-group"><label>Kapazität (kg)</label>
+        <input name="kapazitaet_kg" type="number" step="0.01" min="0" placeholder="optional"></div>
+    </form>
+    <div class="mt-2">
+      <button class="btn btn-primary btn-block" onclick="saveLagerort()">Speichern</button>
+    </div>`);
+}
+
+async function saveLagerort() {
+  const data = Object.fromEntries(new FormData(document.getElementById('lagerort-form')));
+  if (!data.kapazitaet_kg) delete data.kapazitaet_kg;
+  try {
+    await post('/lager/orte', data);
+    closeModal(); toast('Lagerort gespeichert'); navigateTo('lagerorte');
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+async function editLagerort(id) {
+  const [lagerorte, packstellen] = await Promise.all([
+    get('/lager/orte'), get('/stammdaten/packstellen')
+  ]);
+  const o = lagerorte.find(x => x.id === id);
+  if (!o) return;
+  openModal('Lagerort bearbeiten', `
+    <form id="lagerort-form" class="form-grid">
+      <div class="form-group"><label>Packstelle *</label>
+        <select name="packstelle_id" required>
+          ${packstellen.map(p => `<option value="${p.id}" ${p.id === o.packstelle_id ? 'selected' : ''}>${p.bezeichnung}</option>`).join('')}
+        </select></div>
+      <div class="form-group"><label>Bezeichnung *</label>
+        <input name="bezeichnung" value="${o.bezeichnung}" required></div>
+      <div class="form-group"><label>Kapazität (kg)</label>
+        <input name="kapazitaet_kg" type="number" step="0.01" min="0" value="${o.kapazitaet_kg || ''}"></div>
+      <div class="form-group"><label>Status</label>
+        <select name="aktiv">
+          <option value="true" selected>Aktiv</option>
+          <option value="false">Inaktiv</option>
+        </select></div>
+    </form>
+    <div class="mt-2">
+      <button class="btn btn-primary btn-block" onclick="updateLagerort(${id})">Änderungen speichern</button>
+    </div>`);
+}
+
+async function updateLagerort(id) {
+  const raw = Object.fromEntries(new FormData(document.getElementById('lagerort-form')));
+  const data = { ...raw, aktiv: raw.aktiv === 'true' };
+  if (!data.kapazitaet_kg) delete data.kapazitaet_kg;
+  try {
+    await put(`/lager/orte/${id}`, data);
+    closeModal(); toast('Lagerort aktualisiert'); navigateTo('lagerorte');
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+async function deactivateLagerort(id, name) {
+  if (!confirm(`Lagerort "${name}" wirklich deaktivieren?`)) return;
+  try {
+    await apiFetch(`/lager/orte/${id}`, { method: 'DELETE' });
+    toast('Lagerort deaktiviert'); navigateTo('lagerorte');
   } catch(e) { toast(e.message, 'error'); }
 }
 

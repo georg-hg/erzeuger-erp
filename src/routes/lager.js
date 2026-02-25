@@ -31,6 +31,26 @@ router.post('/orte', authorize('admin', 'manager'), async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+router.put('/orte/:id', authorize('admin', 'manager'), async (req, res, next) => {
+  try {
+    const { packstelle_id, bezeichnung, kapazitaet_kg, aktiv } = req.body;
+    const result = await db.query(
+      `UPDATE lagerorte SET packstelle_id=$1, bezeichnung=$2, kapazitaet_kg=$3, aktiv=$4
+       WHERE id=$5 RETURNING *`,
+      [packstelle_id, bezeichnung, kapazitaet_kg || null, aktiv !== false, req.params.id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: 'Lagerort nicht gefunden' });
+    res.json(result.rows[0]);
+  } catch (err) { next(err); }
+});
+
+router.delete('/orte/:id', authorize('admin', 'manager'), async (req, res, next) => {
+  try {
+    await db.query(`UPDATE lagerorte SET aktiv=false WHERE id=$1`, [req.params.id]);
+    res.json({ success: true });
+  } catch (err) { next(err); }
+});
+
 // ============================================================
 // LAGERBESTAND
 // ============================================================

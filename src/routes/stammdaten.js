@@ -257,4 +257,24 @@ router.post('/packstellen', authorize('admin'), async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+router.put('/packstellen/:id', authorize('admin', 'manager'), async (req, res, next) => {
+  try {
+    const { kuerzel, bezeichnung, adresse, aktiv } = req.body;
+    const result = await db.query(
+      `UPDATE packstellen SET kuerzel=$1, bezeichnung=$2, adresse=$3, aktiv=$4, geaendert_am=NOW()
+       WHERE id=$5 RETURNING *`,
+      [kuerzel, bezeichnung, adresse, aktiv !== false, req.params.id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: 'Packstelle nicht gefunden' });
+    res.json(result.rows[0]);
+  } catch (err) { next(err); }
+});
+
+router.delete('/packstellen/:id', authorize('admin'), async (req, res, next) => {
+  try {
+    await db.query(`UPDATE packstellen SET aktiv=false, geaendert_am=NOW() WHERE id=$1`, [req.params.id]);
+    res.json({ success: true });
+  } catch (err) { next(err); }
+});
+
 module.exports = router;
