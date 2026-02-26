@@ -83,6 +83,10 @@ function showApp() {
   document.getElementById('app').style.display = 'flex';
   document.getElementById('user-display').textContent =
     `${currentUser.vorname || ''} ${currentUser.nachname || ''} (${currentUser.rolle})`;
+  // Admin-only Elemente ein-/ausblenden
+  document.querySelectorAll('.admin-only').forEach(el => {
+    el.classList.toggle('visible', currentUser.rolle === 'admin');
+  });
   navigateTo('dashboard');
 }
 
@@ -100,8 +104,25 @@ document.getElementById('logout-btn').onclick = logout;
 // ============================================================
 
 document.querySelectorAll('.nav-link').forEach(link => {
-  link.onclick = e => { e.preventDefault(); navigateTo(link.dataset.page); };
+  link.onclick = e => {
+    e.preventDefault();
+    navigateTo(link.dataset.page);
+    // Sidebar auf mobil schließen
+    closeSidebar();
+  };
 });
+
+// Hamburger-Menü
+function openSidebar() {
+  document.getElementById('sidebar').classList.add('open');
+  document.getElementById('sidebar-overlay').classList.add('open');
+}
+function closeSidebar() {
+  document.getElementById('sidebar').classList.remove('open');
+  document.getElementById('sidebar-overlay').classList.remove('open');
+}
+document.getElementById('menu-toggle').onclick = openSidebar;
+document.getElementById('sidebar-overlay').onclick = closeSidebar;
 
 function navigateTo(page) {
   document.querySelectorAll('.nav-link').forEach(l => l.classList.remove('active'));
@@ -127,6 +148,8 @@ function navigateTo(page) {
     'gutschriften': renderGutschriften,
     'bauernabrechnung': renderBauernabrechnung,
     'reporting': renderReporting,
+    'profil': renderProfil,
+    'mandanten': renderMandanten,
   };
   if (pages[page]) pages[page](pc);
   else pc.innerHTML = `<div class="empty-state"><div class="empty-icon">🚧</div><p>Seite "${page}" in Entwicklung</p></div>`;
@@ -913,6 +936,24 @@ async function neueReklamation() {
 }
 
 // ============================================================
+// PDF-Download mit Auth-Token
+// ============================================================
+
+async function downloadPdf(path, filename) {
+  try {
+    const res = await fetch('/api' + path, {
+      headers: { 'Authorization': `Bearer ${authToken}` }
+    });
+    if (!res.ok) { toast('PDF nicht verfügbar', 'error'); return; }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  } catch(e) { toast('PDF-Download fehlgeschlagen', 'error'); }
+}
+
+// ============================================================
 // RECHNUNGEN
 // ============================================================
 
@@ -920,7 +961,12 @@ async function renderRechnungen(el) {
   try {
     const rechnungen = await get('/abrechnung/rechnungen');
     el.innerHTML = `
-      <div class="page-header"><h2>🧾 Rechnungen</h2></div>
+      <div class="page-header">
+        <h2>🧾 Rechnungen (${rechnungen.length})</h2>
+        <div class="page-actions">
+          <button class="btn btn-primary" onclick="neueRechnung()">+ Neue Rechnung</button>
+        </div>
+      </div>
       <div class="card"><div class="table-container">
         <table><thead><tr>
           <th>Rechnungs-Nr</th><th>Datum</th><th>Fällig</th><th>Kunde</th>
@@ -930,17 +976,153 @@ async function renderRechnungen(el) {
         ${rechnungen.map(r => `<tr>
           <td><strong>${r.rechnungs_nr}</strong></td>
           <td>${fmtDate(r.rechnungsdatum)}</td>
-          <td>${fmtDate(r.faelligkeitsdatum)}</td>
+          <td class="${isUeberfaellig(r) ? 'text-danger' : ''}">${fmtDate(r.faelligkeitsdatum)}</td>
           <td>${r.kunden_name}</td>
           <td class="text-right">${fmtEur(r.nettobetrag)}</td>
           <td class="text-right"><strong>${fmtEur(r.bruttobetrag)}</strong></td>
-          <td><span class="badge ${statusBadge(r.status)}">${r.status}</span></td>
           <td>
-            <a href="/api/abrechnung/rechnungen/${r.id}/pdf" target="_blank" class="btn btn-sm btn-secondary">📄 PDF</a>
+            <span class="badge ${statusBadge(r.status)} status-klickbar"
+              onclick="statusAendern('rechnung',${r.id},'${r.status}')"
+              title="Status ändern">${r.status}</span>
+          </td>
+          <td>
+            <button class="btn btn-sm btn-secondary"
+              onclick="downloadPdf('/abrechnung/rechnungen/${r.id}/pdf','Rechnung-${r.rechnungs_nr}.pdf')">
+              📄 PDF
+            </button>
           </td>
         </tr>`).join('')}
         </tbody></table></div></div>`;
   } catch(e) { el.innerHTML = err(e); }
+}
+
+function isUeberfaellig(r) {
+  if (r.status === 'BEZAHLT' || r.status === 'STORNIERT') return false;
+  return r.faelligkeitsdatum && new Date(r.faelligkeitsdatum) < new Date();
+}
+
+let rechnungPositionen = [];
+
+async function neueRechnung() {
+  const kunden = await get('/stammdaten/kunden?aktiv=true');
+  const produkte = await get('/stammdaten/produkte');
+  rechnungPositionen = [{ beschreibung:'', menge:1, einheit:'kg', preis_je_einheit:0, mwst_satz:7 }];
+  openModal('Neue Rechnung', `
+    <form id="rechnung-form" class="form-grid">
+      <div class="form-group"><label>Kunde *</label>
+        <select name="kunden_id" required>
+          <option value="">– wählen –</option>
+          ${kunden.map(k=>`<option value="${k.id}">${k.firmenname}</option>`).join('')}
+        </select></div>
+      <div class="form-group"><label>Rechnungsdatum *</label>
+        <input name="rechnungsdatum" type="date" value="${today()}" required></div>
+      <div class="form-group" style="grid-column:1/-1"><label>Bemerkung</label>
+        <input name="bemerkung"></div>
+    </form>
+    <div class="mt-2">
+      <div class="card-title">📦 Positionen</div>
+      <div id="rechnung-positionen"></div>
+      <button class="btn btn-secondary btn-sm mt-1" onclick="addRechnungPosition()">+ Position hinzufügen</button>
+    </div>
+    <div class="mt-2 rechnung-summe" id="rechnung-summe"></div>
+    <div class="mt-2">
+      <button class="btn btn-primary btn-block" onclick="saveRechnung()">💾 Rechnung erstellen</button>
+    </div>`);
+  renderRechnungPositionen();
+}
+
+function renderRechnungPositionen() {
+  const el = document.getElementById('rechnung-positionen');
+  if (!el) return;
+  el.innerHTML = rechnungPositionen.map((p,i) => `
+    <div class="position-row">
+      <input placeholder="Beschreibung *" value="${p.beschreibung}"
+        oninput="rechnungPositionen[${i}].beschreibung=this.value" style="flex:3">
+      <input type="number" placeholder="Menge" value="${p.menge}" step="0.001" min="0"
+        oninput="rechnungPositionen[${i}].menge=parseFloat(this.value)||0;updateRechnungSumme()" style="flex:1">
+      <select onchange="rechnungPositionen[${i}].einheit=this.value" style="flex:1">
+        ${['kg','Stk','Kiste','Palette'].map(e=>`<option ${p.einheit===e?'selected':''}>${e}</option>`).join('')}
+      </select>
+      <input type="number" placeholder="€/Einheit" value="${p.preis_je_einheit}" step="0.0001" min="0"
+        oninput="rechnungPositionen[${i}].preis_je_einheit=parseFloat(this.value)||0;updateRechnungSumme()" style="flex:1.5">
+      <select onchange="rechnungPositionen[${i}].mwst_satz=parseFloat(this.value);updateRechnungSumme()" style="flex:0.8">
+        <option value="7" ${p.mwst_satz===7?'selected':''}>7% MwSt</option>
+        <option value="19" ${p.mwst_satz===19?'selected':''}>19% MwSt</option>
+        <option value="0" ${p.mwst_satz===0?'selected':''}>0%</option>
+      </select>
+      <button class="btn btn-sm btn-danger" onclick="removeRechnungPosition(${i})">✕</button>
+    </div>`).join('');
+  updateRechnungSumme();
+}
+
+function addRechnungPosition() {
+  rechnungPositionen.push({ beschreibung:'', menge:1, einheit:'kg', preis_je_einheit:0, mwst_satz:7 });
+  renderRechnungPositionen();
+}
+
+function removeRechnungPosition(i) {
+  rechnungPositionen.splice(i, 1);
+  renderRechnungPositionen();
+}
+
+function updateRechnungSumme() {
+  const el = document.getElementById('rechnung-summe');
+  if (!el) return;
+  let netto = 0, mwst = 0;
+  rechnungPositionen.forEach(p => {
+    const n = p.menge * p.preis_je_einheit;
+    netto += n;
+    mwst  += n * (p.mwst_satz / 100);
+  });
+  el.innerHTML = `
+    <div class="summe-box">
+      <span>Netto: <strong>${fmtEur(netto)}</strong></span>
+      <span>MwSt: <strong>${fmtEur(mwst)}</strong></span>
+      <span>Brutto: <strong class="text-primary">${fmtEur(netto+mwst)}</strong></span>
+    </div>`;
+}
+
+async function saveRechnung() {
+  const form = document.getElementById('rechnung-form');
+  const data = Object.fromEntries(new FormData(form));
+  if (!data.kunden_id) { toast('Bitte Kunde wählen', 'error'); return; }
+  if (rechnungPositionen.length === 0) { toast('Mindestens eine Position erforderlich', 'error'); return; }
+  const positionen = rechnungPositionen.map(p => ({
+    ...p,
+    nettobetrag: (p.menge * p.preis_je_einheit).toFixed(4)
+  }));
+  try {
+    const r = await post('/abrechnung/rechnungen', { ...data, positionen });
+    closeModal(); toast(`Rechnung ${r.rechnungs_nr} erstellt`); navigateTo('rechnungen');
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+// Status-Workflow-Dialog
+async function statusAendern(typ, id, aktuellerStatus) {
+  const workflows = {
+    rechnung:        ['ENTWURF','FREIGEGEBEN','BEZAHLT','TEILBEZAHLT','GEMAHNT','STORNIERT'],
+    gutschrift:      ['ENTWURF','FREIGEGEBEN','STORNIERT'],
+    bauernabrechnung:['ENTWURF','FREIGEGEBEN','BEZAHLT','STORNIERT'],
+  };
+  const stati = workflows[typ] || [];
+  openModal('Status ändern', `
+    <p>Aktueller Status: <span class="badge ${statusBadge(aktuellerStatus)}">${aktuellerStatus}</span></p>
+    <div class="status-workflow">
+      ${stati.map(s => `
+        <button class="btn ${s === aktuellerStatus ? 'btn-primary' : 'btn-secondary'} status-btn"
+          onclick="setStatus('${typ}',${id},'${s}')">${s}</button>`).join('')}
+    </div>`);
+}
+
+async function setStatus(typ, id, status) {
+  const pfade = { rechnung:'/abrechnung/rechnungen', gutschrift:'/abrechnung/gutschriften',
+                  bauernabrechnung:'/abrechnung/bauernabrechnung' };
+  try {
+    await put(`${pfade[typ]}/${id}/status`, { status });
+    closeModal(); toast('Status aktualisiert');
+    const seiten = { rechnung:'rechnungen', gutschrift:'gutschriften', bauernabrechnung:'bauernabrechnung' };
+    navigateTo(seiten[typ]);
+  } catch(e) { toast(e.message, 'error'); }
 }
 
 // ============================================================
@@ -951,20 +1133,74 @@ async function renderGutschriften(el) {
   try {
     const gs = await get('/abrechnung/gutschriften');
     el.innerHTML = `
-      <div class="page-header"><h2>✅ Gutschriften</h2></div>
+      <div class="page-header">
+        <h2>✅ Gutschriften (${gs.length})</h2>
+        <div class="page-actions">
+          <button class="btn btn-primary" onclick="neueGutschrift()">+ Neue Gutschrift</button>
+        </div>
+      </div>
       <div class="card"><div class="table-container">
         <table><thead><tr>
           <th>GS-Nr</th><th>Datum</th><th>Kunde</th>
-          <th class="text-right">Brutto</th><th>Grund</th>
+          <th class="text-right">Netto</th><th class="text-right">Brutto</th>
+          <th>Status</th><th>Grund</th>
         </tr></thead><tbody>
         ${gs.map(g => `<tr>
-          <td>${g.gutschrift_nr}</td><td>${fmtDate(g.datum)}</td>
+          <td><strong>${g.gutschrift_nr}</strong></td>
+          <td>${fmtDate(g.datum)}</td>
           <td>${g.firmenname}</td>
+          <td class="text-right">${fmtEur(g.nettobetrag)}</td>
           <td class="text-right"><strong>${fmtEur(g.bruttobetrag)}</strong></td>
+          <td>
+            <span class="badge ${statusBadge(g.status||'ENTWURF')} status-klickbar"
+              onclick="statusAendern('gutschrift',${g.id},'${g.status||'ENTWURF'}')"
+              title="Status ändern">${g.status||'ENTWURF'}</span>
+          </td>
           <td>${g.grund||'–'}</td>
         </tr>`).join('')}
         </tbody></table></div></div>`;
   } catch(e) { el.innerHTML = err(e); }
+}
+
+async function neueGutschrift() {
+  const [kunden, rechnungen] = await Promise.all([
+    get('/stammdaten/kunden?aktiv=true'), get('/abrechnung/rechnungen?status=BEZAHLT')
+  ]);
+  openModal('Neue Gutschrift', `
+    <form id="gutschrift-form" class="form-grid">
+      <div class="form-group"><label>Kunde *</label>
+        <select name="kunden_id" required>
+          <option value="">– wählen –</option>
+          ${kunden.map(k=>`<option value="${k.id}">${k.firmenname}</option>`).join('')}
+        </select></div>
+      <div class="form-group"><label>Datum *</label>
+        <input name="datum" type="date" value="${today()}" required></div>
+      <div class="form-group"><label>Zugehörige Rechnung</label>
+        <select name="rechnungs_id">
+          <option value="">– keine –</option>
+          ${rechnungen.map(r=>`<option value="${r.id}">${r.rechnungs_nr} – ${r.kunden_name}</option>`).join('')}
+        </select></div>
+      <div class="form-group"><label>Nettobetrag (€) *</label>
+        <input name="nettobetrag" type="number" step="0.01" min="0" required></div>
+      <div class="form-group"><label>MwSt-Satz (%)</label>
+        <select name="mwst_satz">
+          <option value="7">7%</option><option value="19">19%</option><option value="0">0%</option>
+        </select></div>
+      <div class="form-group" style="grid-column:1/-1"><label>Grund *</label>
+        <textarea name="grund" required rows="3" style="resize:vertical;width:100%"></textarea></div>
+    </form>
+    <div class="mt-2">
+      <button class="btn btn-primary btn-block" onclick="saveGutschrift()">💾 Gutschrift erstellen</button>
+    </div>`);
+}
+
+async function saveGutschrift() {
+  const data = Object.fromEntries(new FormData(document.getElementById('gutschrift-form')));
+  if (!data.rechnungs_id) delete data.rechnungs_id;
+  try {
+    const g = await post('/abrechnung/gutschriften', data);
+    closeModal(); toast(`Gutschrift ${g.gutschrift_nr} erstellt`); navigateTo('gutschriften');
+  } catch(e) { toast(e.message, 'error'); }
 }
 
 // ============================================================
@@ -991,7 +1227,11 @@ async function renderBauernabrechnung(el) {
           <td>${fmtDate(a.periode_von)} – ${fmtDate(a.periode_bis)}</td>
           <td class="text-right">${fmt(a.gesamt_menge_kg)}</td>
           <td class="text-right"><strong>${fmtEur(a.auszahlungsbetrag)}</strong></td>
-          <td><span class="badge ${statusBadge(a.status)}">${a.status}</span></td>
+          <td>
+            <span class="badge ${statusBadge(a.status)} status-klickbar"
+              onclick="statusAendern('bauernabrechnung',${a.id},'${a.status}')"
+              title="Status ändern">${a.status}</span>
+          </td>
         </tr>`).join('')}
         </tbody></table></div></div>`;
   } catch(e) { el.innerHTML = err(e); }
@@ -1050,6 +1290,209 @@ async function renderReporting(el) {
         </div>
       </div>`;
   } catch(e) { el.innerHTML = err(e); }
+}
+
+// ============================================================
+// PROFIL
+// ============================================================
+
+async function renderProfil(el) {
+  try {
+    const me = await get('/auth/me');
+    el.innerHTML = `
+      <div class="page-header"><h2>👤 Mein Profil</h2></div>
+      <div class="two-col">
+
+        <div class="card">
+          <div class="card-title">📋 Persönliche Daten</div>
+          <form id="profil-form" class="form-grid">
+            <div class="form-group"><label>Benutzername</label>
+              <input value="${me.benutzername}" disabled style="background:#f5f5f5"></div>
+            <div class="form-group"><label>Rolle</label>
+              <input value="${me.rolle}" disabled style="background:#f5f5f5"></div>
+            <div class="form-group"><label>Vorname *</label>
+              <input name="vorname" value="${me.vorname||''}" required></div>
+            <div class="form-group"><label>Nachname *</label>
+              <input name="nachname" value="${me.nachname||''}" required></div>
+            <div class="form-group" style="grid-column:1/-1"><label>E-Mail *</label>
+              <input name="email" type="email" value="${me.email||''}" required></div>
+            <div class="form-group" style="grid-column:1/-1">
+              <div class="text-muted" style="font-size:0.85rem">
+                Letzter Login: ${me.letzter_login ? fmtDateTime(me.letzter_login) : '–'}
+              </div>
+            </div>
+          </form>
+          <button class="btn btn-primary mt-2" onclick="saveProfil()">💾 Daten speichern</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">🔐 Passwort ändern</div>
+          <form id="pw-form" class="form-grid" style="grid-template-columns:1fr">
+            <div class="form-group"><label>Aktuelles Passwort *</label>
+              <input name="altes_passwort" type="password" required autocomplete="current-password"></div>
+            <div class="form-group"><label>Neues Passwort *</label>
+              <input name="neues_passwort" type="password" required minlength="6"
+                autocomplete="new-password" id="pw-neu"></div>
+            <div class="form-group"><label>Neues Passwort bestätigen *</label>
+              <input name="neues_passwort2" type="password" required minlength="6"
+                autocomplete="new-password"></div>
+          </form>
+          <button class="btn btn-primary mt-2" onclick="savePasswort()">🔑 Passwort ändern</button>
+        </div>
+
+      </div>`;
+  } catch(e) { el.innerHTML = err(e); }
+}
+
+async function saveProfil() {
+  const data = Object.fromEntries(new FormData(document.getElementById('profil-form')));
+  try {
+    await put('/auth/me', data);
+    toast('Profil gespeichert');
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+async function savePasswort() {
+  const data = Object.fromEntries(new FormData(document.getElementById('pw-form')));
+  if (data.neues_passwort !== data.neues_passwort2) {
+    toast('Passwörter stimmen nicht überein', 'error'); return;
+  }
+  try {
+    await post('/auth/passwort-aendern', {
+      altes_passwort: data.altes_passwort,
+      neues_passwort: data.neues_passwort
+    });
+    toast('Passwort erfolgreich geändert');
+    document.getElementById('pw-form').reset();
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+// ============================================================
+// MANDANTEN-VERWALTUNG
+// ============================================================
+
+async function renderMandanten(el) {
+  // Nur für Admins
+  if (currentUser?.rolle !== 'admin') {
+    el.innerHTML = `<div class="empty-state"><div class="empty-icon">🔒</div>
+      <p>Keine Berechtigung für die Mandantenverwaltung.</p></div>`;
+    return;
+  }
+  try {
+    const [mandanten, benutzer] = await Promise.all([
+      get('/mandanten'), get('/stammdaten/benutzer')
+    ]);
+    el.innerHTML = `
+      <div class="page-header">
+        <h2>🏢 Mandanten (${mandanten.length})</h2>
+        <div class="page-actions">
+          <button class="btn btn-primary" onclick="neuerMandant()">+ Neuer Mandant</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Mandanten-Übersicht</div>
+        <div class="table-container">
+          <table><thead><tr>
+            <th>Kürzel</th><th>Bezeichnung</th><th>Benutzer</th><th>Status</th><th>Aktionen</th>
+          </tr></thead><tbody>
+          ${mandanten.map(m => `<tr>
+            <td><strong>${m.kuerzel}</strong></td>
+            <td>${m.bezeichnung}</td>
+            <td class="text-center">${m.benutzer_anzahl}</td>
+            <td><span class="badge ${m.aktiv ? 'badge-green' : 'badge-gray'}">${m.aktiv ? 'Aktiv' : 'Inaktiv'}</span></td>
+            <td>
+              <button class="btn btn-sm btn-secondary" onclick="editMandant(${m.id})">✏️ Bearbeiten</button>
+              <button class="btn btn-sm btn-secondary" onclick="mandantBenutzer(${m.id},'${m.bezeichnung}')">👥 Benutzer</button>
+            </td>
+          </tr>`).join('')}
+          </tbody></table>
+        </div>
+      </div>
+
+      <div class="card mt-2">
+        <div class="card-title">👥 Benutzerzuordnung</div>
+        <div class="table-container">
+          <table><thead><tr>
+            <th>Benutzername</th><th>Name</th><th>Rolle</th><th>Mandant</th><th>Aktion</th>
+          </tr></thead><tbody>
+          ${benutzer.map(b => {
+            const mandant = mandanten.find(m => m.id === b.mandant_id);
+            return `<tr>
+              <td>${b.benutzername}</td>
+              <td>${b.vorname||''} ${b.nachname||''}</td>
+              <td><span class="badge badge-blue">${b.rolle}</span></td>
+              <td>${mandant ? mandant.bezeichnung : '–'}</td>
+              <td>
+                <select onchange="benutzerMandantZuweisen(${b.id},this.value)" style="font-size:0.8rem">
+                  <option value="">– zuweisen –</option>
+                  ${mandanten.map(m=>`<option value="${m.id}" ${m.id===b.mandant_id?'selected':''}>${m.bezeichnung}</option>`).join('')}
+                </select>
+              </td>
+            </tr>`;
+          }).join('')}
+          </tbody></table>
+        </div>
+      </div>`;
+  } catch(e) { el.innerHTML = err(e); }
+}
+
+async function neuerMandant() {
+  openModal('Neuer Mandant', `
+    <form id="mandant-form" class="form-grid">
+      <div class="form-group"><label>Kürzel *</label>
+        <input name="kuerzel" required placeholder="z.B. EG2"></div>
+      <div class="form-group"><label>Bezeichnung *</label>
+        <input name="bezeichnung" required placeholder="z.B. Erzeugergemeinschaft Bayern"></div>
+    </form>
+    <div class="mt-2">
+      <button class="btn btn-primary btn-block" onclick="saveMandant()">Speichern</button>
+    </div>`);
+}
+
+async function saveMandant() {
+  const data = Object.fromEntries(new FormData(document.getElementById('mandant-form')));
+  try {
+    await post('/mandanten', data);
+    closeModal(); toast('Mandant angelegt'); navigateTo('mandanten');
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+async function editMandant(id) {
+  const mandanten = await get('/mandanten');
+  const m = mandanten.find(x => x.id === id);
+  if (!m) return;
+  openModal('Mandant bearbeiten', `
+    <form id="mandant-form" class="form-grid">
+      <div class="form-group"><label>Kürzel *</label>
+        <input name="kuerzel" value="${m.kuerzel}" required></div>
+      <div class="form-group"><label>Bezeichnung *</label>
+        <input name="bezeichnung" value="${m.bezeichnung}" required></div>
+      <div class="form-group"><label>Status</label>
+        <select name="aktiv">
+          <option value="true" ${m.aktiv?'selected':''}>Aktiv</option>
+          <option value="false" ${!m.aktiv?'selected':''}>Inaktiv</option>
+        </select></div>
+    </form>
+    <div class="mt-2">
+      <button class="btn btn-primary btn-block" onclick="updateMandant(${id})">Speichern</button>
+    </div>`);
+}
+
+async function updateMandant(id) {
+  const raw = Object.fromEntries(new FormData(document.getElementById('mandant-form')));
+  try {
+    await put(`/mandanten/${id}`, { ...raw, aktiv: raw.aktiv === 'true' });
+    closeModal(); toast('Mandant aktualisiert'); navigateTo('mandanten');
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+async function benutzerMandantZuweisen(benutzerId, mandantId) {
+  if (!mandantId) return;
+  try {
+    await put(`/mandanten/${mandantId}/benutzer/${benutzerId}`, {});
+    toast('Mandant zugewiesen');
+  } catch(e) { toast(e.message, 'error'); }
 }
 
 // ============================================================

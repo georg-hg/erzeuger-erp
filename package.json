@@ -6,7 +6,7 @@
   "scripts": {
     "start":          "node src/index.js",
     "dev":            "nodemon src/index.js",
-    "build":          "node scripts/db-init.js",
+    "build":          "node scripts/db-init.js && node scripts/db-migrate.js",
     "db:init":        "node scripts/db-init.js",
     "db:init:psql":   "psql -U $DB_USER -d $DB_NAME -f db/schema.sql",
     "db:reset":       "psql -U $DB_USER -c 'DROP DATABASE IF EXISTS erzeuger; CREATE DATABASE erzeuger;' && npm run db:init:psql"

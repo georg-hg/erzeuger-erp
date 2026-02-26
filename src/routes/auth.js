@@ -15,7 +15,7 @@ router.post('/login', async (req, res, next) => {
     }
 
     const result = await db.query(
-      `SELECT id, benutzername, vorname, nachname, email, rolle, aktiv
+      `SELECT id, benutzername, vorname, nachname, email, rolle, aktiv, mandant_id
        FROM benutzer
        WHERE benutzername = $1
          AND passwort_hash = crypt($2, passwort_hash)
@@ -48,6 +48,21 @@ router.get('/me', authenticate, async (req, res, next) => {
       [req.user.id]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Benutzer nicht gefunden.' });
+    res.json(result.rows[0]);
+  } catch (err) { next(err); }
+});
+
+/**
+ * PUT /api/auth/me  – Profil aktualisieren (Name, Email)
+ */
+router.put('/me', authenticate, async (req, res, next) => {
+  try {
+    const { vorname, nachname, email } = req.body;
+    const result = await db.query(
+      `UPDATE benutzer SET vorname=$1, nachname=$2, email=$3, geaendert_am=NOW()
+       WHERE id=$4 RETURNING id, benutzername, vorname, nachname, email, rolle`,
+      [vorname, nachname, email, req.user.id]
+    );
     res.json(result.rows[0]);
   } catch (err) { next(err); }
 });

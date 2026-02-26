@@ -35,6 +35,7 @@ app.use('/api/lieferplanung', require('./routes/lieferplanung'));
 app.use('/api/verkauf',       require('./routes/verkauf'));
 app.use('/api/abrechnung',    require('./routes/abrechnung'));
 app.use('/api/reporting',     require('./routes/reporting'));
+app.use('/api/mandanten',     require('./routes/mandanten'));
 
 // Health-Check
 app.get('/api/health', (req, res) => {

@@ -14,10 +14,12 @@ router.use(authenticate);
 router.get('/rechnungen', async (req, res, next) => {
   try {
     const { kunden_id, status, von, bis } = req.query;
+    const mid = req.user.mandant_id || 1;
     let sql = `
       SELECT r.*, k.firmenname AS kunden_name
-      FROM rechnungen r JOIN kunden k ON r.kunden_id = k.id WHERE 1=1`;
-    const params = [];
+      FROM rechnungen r JOIN kunden k ON r.kunden_id = k.id
+      WHERE r.mandant_id = $1`;
+    const params = [mid];
     if (kunden_id) { params.push(kunden_id); sql += ` AND r.kunden_id = $${params.length}`; }
     if (status)    { params.push(status);    sql += ` AND r.status = $${params.length}`; }
     if (von)       { params.push(von);       sql += ` AND r.rechnungsdatum >= $${params.length}`; }
@@ -70,10 +72,11 @@ router.post('/rechnungen', authorize('admin', 'manager'), async (req, res, next)
     const rechnungs_nr = await naechsteNummer(client, 'RECHNUNG');
     const rechnung = await client.query(
       `INSERT INTO rechnungen (rechnungs_nr, kunden_id, rechnungsdatum, faelligkeitsdatum,
-        nettobetrag, mwst_betrag, bruttobetrag, bemerkung, erstellt_von)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+        nettobetrag, mwst_betrag, bruttobetrag, bemerkung, erstellt_von, mandant_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
       [rechnungs_nr, kunden_id, rechnungsdatum, faelligkeitsdatum.toISOString().split('T')[0],
-       netto.toFixed(2), mwst.toFixed(2), brutto.toFixed(2), bemerkung, req.user.id]
+       netto.toFixed(2), mwst.toFixed(2), brutto.toFixed(2), bemerkung, req.user.id,
+       req.user.mandant_id || 1]
     );
 
     for (const pos of positionen) {
@@ -98,6 +101,23 @@ router.post('/rechnungen', authorize('admin', 'manager'), async (req, res, next)
     await client.query('ROLLBACK');
     next(err);
   } finally { client.release(); }
+});
+
+// Status-Workflow: ENTWURF → FREIGEGEBEN → BEZAHLT | STORNIERT | GEMAHNT
+router.put('/rechnungen/:id/status', authorize('admin', 'manager'), async (req, res, next) => {
+  try {
+    const { status, notiz } = req.body;
+    const erlaubt = ['ENTWURF','FREIGEGEBEN','BEZAHLT','STORNIERT','GEMAHNT','TEILBEZAHLT'];
+    if (!erlaubt.includes(status)) return res.status(400).json({ error: 'Ungültiger Status.' });
+    const mid = req.user.mandant_id || 1;
+    const result = await db.query(
+      `UPDATE rechnungen SET status=$1, geaendert_am=NOW()
+       WHERE id=$2 AND mandant_id=$3 RETURNING *`,
+      [status, req.params.id, mid]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: 'Rechnung nicht gefunden.' });
+    res.json(result.rows[0]);
+  } catch (err) { next(err); }
 });
 
 router.put('/rechnungen/:id/bezahlt', authorize('admin', 'manager'), async (req, res, next) => {
@@ -182,8 +202,10 @@ router.get('/rechnungen/:id/pdf', async (req, res, next) => {
 router.get('/gutschriften', async (req, res, next) => {
   try {
     const { kunden_id } = req.query;
-    let sql = `SELECT g.*, k.firmenname FROM gutschriften g JOIN kunden k ON g.kunden_id = k.id WHERE 1=1`;
-    const params = [];
+    const mid = req.user.mandant_id || 1;
+    let sql = `SELECT g.*, k.firmenname FROM gutschriften g JOIN kunden k ON g.kunden_id = k.id
+               WHERE g.mandant_id = $1`;
+    const params = [mid];
     if (kunden_id) { params.push(kunden_id); sql += ` AND g.kunden_id = $${params.length}`; }
     sql += ' ORDER BY g.datum DESC';
     const result = await db.query(sql, params);
@@ -199,12 +221,30 @@ router.post('/gutschriften', authorize('admin', 'manager'), async (req, res, nex
     const gutschrift_nr = await naechsteNummer(db, 'GUTSCHRIFT');
     const result = await db.query(
       `INSERT INTO gutschriften (gutschrift_nr, rechnungs_id, reklamation_id, kunden_id, datum,
-        nettobetrag, mwst_betrag, bruttobetrag, grund, erstellt_von)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-      [gutschrift_nr, rechnungs_id, reklamation_id, kunden_id, datum,
-       nettobetrag, mwst.toFixed(2), brutto.toFixed(2), grund, req.user.id]
+        nettobetrag, mwst_betrag, bruttobetrag, grund, erstellt_von, mandant_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [gutschrift_nr, rechnungs_id || null, reklamation_id || null, kunden_id, datum,
+       nettobetrag, mwst.toFixed(2), brutto.toFixed(2), grund, req.user.id,
+       req.user.mandant_id || 1]
     );
     res.status(201).json(result.rows[0]);
+  } catch (err) { next(err); }
+});
+
+// Status-Workflow Gutschriften: ENTWURF → FREIGEGEBEN | STORNIERT
+router.put('/gutschriften/:id/status', authorize('admin', 'manager'), async (req, res, next) => {
+  try {
+    const { status } = req.body;
+    const erlaubt = ['ENTWURF','FREIGEGEBEN','STORNIERT'];
+    if (!erlaubt.includes(status)) return res.status(400).json({ error: 'Ungültiger Status.' });
+    const mid = req.user.mandant_id || 1;
+    const result = await db.query(
+      `UPDATE gutschriften SET status=$1, geaendert_am=NOW()
+       WHERE id=$2 AND mandant_id=$3 RETURNING *`,
+      [status, req.params.id, mid]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: 'Gutschrift nicht gefunden.' });
+    res.json(result.rows[0]);
   } catch (err) { next(err); }
 });
 
@@ -215,16 +255,35 @@ router.post('/gutschriften', authorize('admin', 'manager'), async (req, res, nex
 router.get('/bauernabrechnung', async (req, res, next) => {
   try {
     const { bauer_id, status, jahr } = req.query;
+    const mid = req.user.mandant_id || 1;
     let sql = `
       SELECT ba.*, b.betrieb_name, b.nachname AS bauer_nachname
-      FROM bauernabrechnung ba JOIN bauern b ON ba.bauer_id = b.id WHERE 1=1`;
-    const params = [];
+      FROM bauernabrechnung ba JOIN bauern b ON ba.bauer_id = b.id
+      WHERE ba.mandant_id = $1`;
+    const params = [mid];
     if (bauer_id) { params.push(bauer_id); sql += ` AND ba.bauer_id = $${params.length}`; }
     if (status)   { params.push(status);   sql += ` AND ba.status = $${params.length}`; }
     if (jahr)     { params.push(jahr);     sql += ` AND EXTRACT(YEAR FROM ba.periode_von) = $${params.length}`; }
     sql += ' ORDER BY ba.periode_von DESC';
     const result = await db.query(sql, params);
     res.json(result.rows);
+  } catch (err) { next(err); }
+});
+
+// Status-Workflow Bauernabrechnung
+router.put('/bauernabrechnung/:id/status', authorize('admin', 'manager'), async (req, res, next) => {
+  try {
+    const { status } = req.body;
+    const erlaubt = ['ENTWURF','FREIGEGEBEN','BEZAHLT','STORNIERT'];
+    if (!erlaubt.includes(status)) return res.status(400).json({ error: 'Ungültiger Status.' });
+    const mid = req.user.mandant_id || 1;
+    const result = await db.query(
+      `UPDATE bauernabrechnung SET status=$1, geaendert_am=NOW()
+       WHERE id=$2 AND mandant_id=$3 RETURNING *`,
+      [status, req.params.id, mid]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: 'Abrechnung nicht gefunden.' });
+    res.json(result.rows[0]);
   } catch (err) { next(err); }
 });
 

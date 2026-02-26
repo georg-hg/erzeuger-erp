@@ -204,3 +204,148 @@ tr:last-child td { border-bottom: none; }
 
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 @media (max-width: 768px) { .two-col { grid-template-columns: 1fr; } }
+
+/* ============================================================ Rechnungs-Positionen */
+.position-row {
+  display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;
+  padding: 8px; background: #f9fbe7; border-radius: var(--radius);
+  border: 1px solid var(--border); margin-bottom: 6px;
+}
+.position-row .form-group { flex: 1; min-width: 100px; }
+.position-row .form-group.pos-menge { flex: 0 0 80px; }
+.position-row .form-group.pos-preis { flex: 0 0 100px; }
+.position-row .form-group.pos-mwst  { flex: 0 0 80px; }
+.position-row .btn-icon { align-self: flex-end; margin-bottom: 2px; color: var(--danger); }
+.position-row .pos-summe {
+  align-self: flex-end; padding-bottom: 10px; font-weight: 600;
+  color: var(--primary-dark); min-width: 80px; text-align: right; font-size: 13px;
+}
+.position-add-row { margin-top: 4px; }
+
+.summe-box {
+  background: #e8f5e9; border-radius: var(--radius); padding: 12px 16px;
+  margin-top: 12px; display: flex; flex-direction: column; gap: 4px;
+}
+.summe-box .summe-row {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 13px; color: var(--text);
+}
+.summe-box .summe-row.summe-total {
+  font-size: 16px; font-weight: 700; color: var(--primary-dark);
+  border-top: 1px solid var(--primary-light); padding-top: 6px; margin-top: 4px;
+}
+
+/* ============================================================ Status-Workflow */
+.status-klickbar {
+  cursor: pointer; user-select: none;
+  transition: opacity 0.15s, transform 0.1s;
+}
+.status-klickbar:hover { opacity: 0.8; transform: scale(1.05); }
+.status-klickbar::after { content: ' ✎'; font-size: 10px; opacity: 0.6; }
+
+.status-workflow {
+  display: flex; flex-wrap: wrap; gap: 10px; padding: 8px 0;
+}
+.status-btn {
+  flex: 1; min-width: 120px; padding: 14px 10px; border-radius: var(--radius);
+  border: 2px solid transparent; cursor: pointer; font-size: 14px; font-weight: 600;
+  text-align: center; transition: all 0.15s; background: #f5f5f5; color: var(--text);
+}
+.status-btn:hover { border-color: var(--primary); background: #e8f5e9; color: var(--primary-dark); }
+.status-btn.status-btn-danger { background: #ffebee; color: var(--danger); }
+.status-btn.status-btn-danger:hover { border-color: var(--danger); background: #ffcdd2; }
+
+/* ============================================================ Admin-only */
+.admin-only { display: none; }
+.admin-only.visible { display: list-item; }
+li.admin-only.visible { display: list-item; }
+
+/* ============================================================ Profil-Link */
+.profil-link {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 0; color: #a5d6a7; text-decoration: none;
+  font-size: 13px; font-weight: 500; transition: color 0.15s;
+}
+.profil-link:hover { color: #fff; }
+.profil-link .nav-icon { font-size: 18px; }
+
+/* ============================================================ Tabellen-Gruppen */
+.table-group-header td {
+  background: #f1f8e9; font-weight: 700; color: var(--primary-dark);
+  font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;
+  padding: 6px 12px; border-bottom: 1px solid var(--primary-light);
+}
+
+/* ============================================================ Mobile / PWA */
+
+/* Hamburger-Button (nur mobil sichtbar) */
+#menu-toggle {
+  display: none; position: fixed; top: 12px; left: 12px; z-index: 200;
+  background: var(--primary-dark); color: #fff; border: none;
+  border-radius: var(--radius); width: 40px; height: 40px;
+  font-size: 20px; cursor: pointer; align-items: center; justify-content: center;
+  box-shadow: var(--shadow);
+}
+
+/* Sidebar-Overlay (mobil) */
+#sidebar-overlay {
+  display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 99;
+}
+
+@media (max-width: 768px) {
+  /* Hamburger einblenden */
+  #menu-toggle { display: flex; }
+
+  /* Sidebar: initial versteckt, ausklappbar */
+  #sidebar {
+    transform: translateX(-100%);
+    transition: transform 0.25s ease;
+    z-index: 150;
+  }
+  #sidebar.open { transform: translateX(0); }
+
+  /* Overlay sichtbar wenn Sidebar offen */
+  #sidebar-overlay.open { display: block; }
+
+  /* Hauptbereich ohne Sidebar-Offset */
+  #main-content { margin-left: 0; padding: 60px 12px 16px; }
+
+  /* Login-Box vollbreit */
+  .login-box { width: 95%; padding: 28px 20px; }
+
+  /* Page-Header untereinander */
+  .page-header { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .page-actions { flex-wrap: wrap; }
+
+  /* Tabellen horizontal scrollbar */
+  .table-container { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { min-width: 600px; }
+
+  /* Buttons touch-freundlich */
+  .btn { padding: 10px 16px; min-height: 40px; }
+  .btn-sm { padding: 8px 12px; min-height: 36px; }
+
+  /* Filter-Leiste stapeln */
+  .filter-bar { flex-direction: column; }
+  .filter-bar .form-group { min-width: 100%; }
+
+  /* Dashboard-Kacheln mind. 2 pro Zeile */
+  .dashboard-grid { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .stat-card .stat-value { font-size: 22px; }
+
+  /* Modal vollbreit auf kleinen Screens */
+  .modal-box { width: 98%; max-height: 92vh; margin: 0 auto; }
+
+  /* Positionszeilen stapeln */
+  .position-row { flex-direction: column; }
+  .position-row .form-group.pos-menge,
+  .position-row .form-group.pos-preis,
+  .position-row .form-group.pos-mwst { flex: 1 1 100%; }
+
+  /* Toast unten mittig */
+  #toast-container { left: 10px; right: 10px; bottom: 10px; }
+  .toast { min-width: unset; width: 100%; }
+
+  /* Form-Grid auf 1 Spalte */
+  .form-grid { grid-template-columns: 1fr; }
+}

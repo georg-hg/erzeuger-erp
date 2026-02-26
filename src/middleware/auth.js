@@ -42,7 +42,8 @@ const authorize = (...rollen) => {
  */
 const createToken = (benutzer) => {
   return jwt.sign(
-    { id: benutzer.id, benutzername: benutzer.benutzername, rolle: benutzer.rolle },
+    { id: benutzer.id, benutzername: benutzer.benutzername, rolle: benutzer.rolle,
+      mandant_id: benutzer.mandant_id || 1 },
     JWT_SECRET,
     { expiresIn: '8h' }
   );
