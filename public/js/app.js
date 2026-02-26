@@ -1006,7 +1006,7 @@ let rechnungPositionen = [];
 async function neueRechnung() {
   const kunden = await get('/stammdaten/kunden?aktiv=true');
   const produkte = await get('/stammdaten/produkte');
-  rechnungPositionen = [{ beschreibung:'', menge:1, einheit:'kg', preis_je_einheit:0, mwst_satz:7 }];
+  rechnungPositionen = [{ beschreibung:'', menge:1, einheit:'kg', preis_je_einheit:0, mwst_satz:10 }];
   openModal('Neue Rechnung', `
     <form id="rechnung-form" class="form-grid">
       <div class="form-group"><label>Kunde *</label>
@@ -1046,9 +1046,9 @@ function renderRechnungPositionen() {
       <input type="number" placeholder="€/Einheit" value="${p.preis_je_einheit}" step="0.0001" min="0"
         oninput="rechnungPositionen[${i}].preis_je_einheit=parseFloat(this.value)||0;updateRechnungSumme()" style="flex:1.5">
       <select onchange="rechnungPositionen[${i}].mwst_satz=parseFloat(this.value);updateRechnungSumme()" style="flex:0.8">
-        <option value="7" ${p.mwst_satz===7?'selected':''}>7% MwSt</option>
-        <option value="19" ${p.mwst_satz===19?'selected':''}>19% MwSt</option>
-        <option value="0" ${p.mwst_satz===0?'selected':''}>0%</option>
+        <option value="0"  ${p.mwst_satz===0 ?'selected':''}>0%</option>
+        <option value="10" ${p.mwst_satz===10?'selected':''}>10%</option>
+        <option value="13" ${p.mwst_satz===13?'selected':''}>13%</option>
       </select>
       <button class="btn btn-sm btn-danger" onclick="removeRechnungPosition(${i})">✕</button>
     </div>`).join('');
@@ -1056,7 +1056,7 @@ function renderRechnungPositionen() {
 }
 
 function addRechnungPosition() {
-  rechnungPositionen.push({ beschreibung:'', menge:1, einheit:'kg', preis_je_einheit:0, mwst_satz:7 });
+  rechnungPositionen.push({ beschreibung:'', menge:1, einheit:'kg', preis_je_einheit:0, mwst_satz:10 });
   renderRechnungPositionen();
 }
 
@@ -1184,7 +1184,7 @@ async function neueGutschrift() {
         <input name="nettobetrag" type="number" step="0.01" min="0" required></div>
       <div class="form-group"><label>MwSt-Satz (%)</label>
         <select name="mwst_satz">
-          <option value="7">7%</option><option value="19">19%</option><option value="0">0%</option>
+          <option value="0">0%</option><option value="10">10%</option><option value="13">13%</option>
         </select></div>
       <div class="form-group" style="grid-column:1/-1"><label>Grund *</label>
         <textarea name="grund" required rows="3" style="resize:vertical;width:100%"></textarea></div>
@@ -1386,6 +1386,7 @@ async function renderMandanten(el) {
       <div class="page-header">
         <h2>🏢 Mandanten (${mandanten.length})</h2>
         <div class="page-actions">
+          <button class="btn btn-secondary" onclick="neuerBenutzerFuerMandant()">👤 Neuer Benutzer</button>
           <button class="btn btn-primary" onclick="neuerMandant()">+ Neuer Mandant</button>
         </div>
       </div>
@@ -1492,6 +1493,50 @@ async function benutzerMandantZuweisen(benutzerId, mandantId) {
   try {
     await put(`/mandanten/${mandantId}/benutzer/${benutzerId}`, {});
     toast('Mandant zugewiesen');
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+async function neuerBenutzerFuerMandant() {
+  // Mandantenliste für Dropdown laden
+  let mandanten = [];
+  try { mandanten = await get('/mandanten'); } catch(e) {}
+  openModal('Neuen Benutzer anlegen', `
+    <form id="benutzer-neu-form" class="form-grid">
+      <div class="form-group"><label>Benutzername *</label>
+        <input name="benutzername" required placeholder="z.B. max.muster"></div>
+      <div class="form-group"><label>Passwort *</label>
+        <input name="passwort" type="password" required placeholder="Initiales Passwort"></div>
+      <div class="form-group"><label>Vorname</label>
+        <input name="vorname" placeholder="Max"></div>
+      <div class="form-group"><label>Nachname</label>
+        <input name="nachname" placeholder="Mustermann"></div>
+      <div class="form-group"><label>E-Mail</label>
+        <input name="email" type="email" placeholder="max@beispiel.at"></div>
+      <div class="form-group"><label>Rolle *</label>
+        <select name="rolle">
+          <option value="verwaltung">Verwaltung</option>
+          <option value="lager">Lager</option>
+          <option value="admin">Admin</option>
+        </select></div>
+      <div class="form-group"><label>Mandant *</label>
+        <select name="mandant_id" required>
+          ${mandanten.map(m => `<option value="${m.id}">${m.bezeichnung} (${m.kuerzel})</option>`).join('')}
+        </select></div>
+    </form>
+    <div class="mt-2">
+      <button class="btn btn-primary btn-block" onclick="saveNeuerBenutzer()">Benutzer anlegen</button>
+    </div>`);
+}
+
+async function saveNeuerBenutzer() {
+  const data = Object.fromEntries(new FormData(document.getElementById('benutzer-neu-form')));
+  const { mandant_id, ...benutzerDaten } = data;
+  if (!mandant_id) { toast('Bitte einen Mandanten auswählen', 'error'); return; }
+  try {
+    await post(`/mandanten/${mandant_id}/benutzer`, benutzerDaten);
+    closeModal();
+    toast(`Benutzer "${benutzerDaten.benutzername}" wurde angelegt`);
+    navigateTo('mandanten');
   } catch(e) { toast(e.message, 'error'); }
 }
 

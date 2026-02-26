@@ -50,4 +50,27 @@ router.put('/:id/benutzer/:uid', authorize('admin'), async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Neuen Benutzer für einen Mandanten anlegen
+router.post('/:id/benutzer', authorize('admin'), async (req, res, next) => {
+  try {
+    const { benutzername, vorname, nachname, email, rolle, passwort } = req.body;
+    if (!benutzername || !passwort) {
+      return res.status(400).json({ error: 'Benutzername und Passwort sind Pflichtfelder.' });
+    }
+    const erlaubteRollen = ['admin', 'verwaltung', 'lager'];
+    if (!erlaubteRollen.includes(rolle)) {
+      return res.status(400).json({ error: 'Ungültige Rolle.' });
+    }
+    const result = await db.query(
+      `INSERT INTO benutzer (benutzername, passwort_hash, vorname, nachname, email, rolle, mandant_id)
+       VALUES ($1, crypt($2, gen_salt('bf')), $3, $4, $5, $6, $7) RETURNING id, benutzername, rolle`,
+      [benutzername, passwort, vorname || null, nachname || null, email || null, rolle, req.params.id]
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'Benutzername bereits vergeben.' });
+    next(err);
+  }
+});
+
 module.exports = router;
