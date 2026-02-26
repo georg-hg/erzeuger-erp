@@ -66,7 +66,7 @@ router.post('/rechnungen', authorize('admin', 'manager'), async (req, res, next)
     faelligkeitsdatum.setDate(faelligkeitsdatum.getDate() + zahlungsziel);
 
     const netto = positionen.reduce((s, p) => s + parseFloat(p.nettobetrag), 0);
-    const mwst  = positionen.reduce((s, p) => s + (parseFloat(p.nettobetrag) * parseFloat(p.mwst_satz || 7) / 100), 0);
+    const mwst  = positionen.reduce((s, p) => s + (parseFloat(p.nettobetrag) * parseFloat(p.mwst_satz || 10) / 100), 0);
     const brutto = netto + mwst;
 
     const rechnungs_nr = await naechsteNummer(client, 'RECHNUNG');
@@ -87,10 +87,17 @@ router.post('/rechnungen', authorize('admin', 'manager'), async (req, res, next)
         [rechnung.rows[0].id, pos.lieferschein_id, pos.beschreibung, pos.menge,
          pos.einheit || 'kg', pos.preis_je_einheit, pos.nettobetrag, pos.mwst_satz || 7]
       );
-      // Lieferschein als verrechnet markieren
+      // Lieferschein als verrechnet markieren + Lieferplan auf ABGERECHNET setzen
       if (pos.lieferschein_id) {
         await client.query(
           `UPDATE lieferscheine SET status='VERRECHNET', geaendert_am=NOW() WHERE id=$1`,
+          [pos.lieferschein_id]
+        );
+        // Zugehörigen Lieferplan auf ABGERECHNET setzen
+        await client.query(
+          `UPDATE lieferplaene SET status='ABGERECHNET', geaendert_am=NOW()
+           WHERE id = (SELECT lieferplan_id FROM lieferscheine WHERE id=$1)
+             AND status = 'GELIEFERT'`,
           [pos.lieferschein_id]
         );
       }

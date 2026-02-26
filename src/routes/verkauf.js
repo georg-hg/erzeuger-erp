@@ -16,11 +16,13 @@ router.get('/lieferscheine', async (req, res, next) => {
     const { kunden_id, status, von, bis } = req.query;
     let sql = `
       SELECT ls.*, k.firmenname AS kunden_name, ps.bezeichnung AS packstelle_name,
+             lp.plan_nr,
              COUNT(pos.id) AS positionen_anzahl,
              COALESCE(SUM(pos.gesamtpreis), 0) AS gesamtbetrag
       FROM lieferscheine ls
       JOIN kunden k ON ls.kunden_id = k.id
       LEFT JOIN packstellen ps ON ls.packstelle_id = ps.id
+      LEFT JOIN lieferplaene lp ON ls.lieferplan_id = lp.id
       LEFT JOIN lieferschein_positionen pos ON pos.lieferschein_id = ls.id
       WHERE 1=1`;
     const params = [];
@@ -69,13 +71,32 @@ router.post('/lieferscheine', async (req, res, next) => {
             kennzeichen, bemerkung, positionen } = req.body;
     const ls_nr = await naechsteNummer(client, 'LIEFERSCHEIN');
 
+    // Lieferplan-Validierung: muss AKTIV sein wenn angegeben
+    if (lieferplan_id) {
+      const plan = await client.query(
+        'SELECT status FROM lieferplaene WHERE id=$1', [lieferplan_id]
+      );
+      if (plan.rows.length === 0) throw { status: 404, message: 'Lieferplan nicht gefunden.' };
+      if (plan.rows[0].status !== 'AKTIV') {
+        throw { status: 400, message: `Lieferschein kann nur aus einem AKTIV-Lieferplan erstellt werden (aktuell: ${plan.rows[0].status}).` };
+      }
+    }
+
     const ls = await client.query(
       `INSERT INTO lieferscheine (ls_nr, kunden_id, packstelle_id, lieferplan_id,
         lieferdatum, fahrer, kennzeichen, bemerkung, erstellt_von)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-      [ls_nr, kunden_id, packstelle_id, lieferplan_id, lieferdatum,
+      [ls_nr, kunden_id, packstelle_id, lieferplan_id || null, lieferdatum,
        fahrer, kennzeichen, bemerkung, req.user.id]
     );
+
+    // Lieferplan → GELIEFERT setzen
+    if (lieferplan_id) {
+      await client.query(
+        `UPDATE lieferplaene SET status='GELIEFERT', geaendert_am=NOW() WHERE id=$1`,
+        [lieferplan_id]
+      );
+    }
 
     for (const pos of (positionen || [])) {
       await client.query(

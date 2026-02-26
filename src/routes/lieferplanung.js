@@ -87,18 +87,31 @@ router.post('/', async (req, res, next) => {
   } finally { client.release(); }
 });
 
-router.put('/:id/status', authorize('admin', 'manager'), async (req, res, next) => {
+router.put('/:id/status', async (req, res, next) => {
   try {
     const { status } = req.body;
-    const erlaubteStatus = ['ENTWURF', 'FREIGEGEBEN', 'IN_LIEFERUNG', 'ABGESCHLOSSEN', 'STORNIERT'];
+    const erlaubteStatus = ['ENTWURF', 'AKTIV', 'GELIEFERT', 'ABGERECHNET', 'STORNIERT'];
     if (!erlaubteStatus.includes(status)) {
       return res.status(400).json({ error: `Ungültiger Status. Erlaubt: ${erlaubteStatus.join(', ')}` });
+    }
+    // Übergänge prüfen
+    const current = await db.query('SELECT status FROM lieferplaene WHERE id=$1', [req.params.id]);
+    if (current.rows.length === 0) return res.status(404).json({ error: 'Lieferplan nicht gefunden.' });
+    const von = current.rows[0].status;
+    const erlaubteUebergaenge = {
+      ENTWURF:      ['AKTIV', 'STORNIERT'],
+      AKTIV:        ['GELIEFERT', 'STORNIERT'],
+      GELIEFERT:    ['ABGERECHNET', 'STORNIERT'],
+      ABGERECHNET:  [],
+      STORNIERT:    [],
+    };
+    if (!erlaubteUebergaenge[von]?.includes(status)) {
+      return res.status(400).json({ error: `Übergang von ${von} nach ${status} nicht erlaubt.` });
     }
     const result = await db.query(
       `UPDATE lieferplaene SET status=$1, geaendert_am=NOW() WHERE id=$2 RETURNING *`,
       [status, req.params.id]
     );
-    if (result.rows.length === 0) return res.status(404).json({ error: 'Lieferplan nicht gefunden.' });
     res.json(result.rows[0]);
   } catch (err) { next(err); }
 });

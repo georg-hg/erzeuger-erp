@@ -787,26 +787,42 @@ async function renderLieferplanung(el) {
     const plaene = await get('/lieferplanung?');
     el.innerHTML = `
       <div class="page-header">
-        <h2>📅 Lieferpläne</h2>
+        <h2>📅 Lieferpläne (${plaene.length})</h2>
         <button class="btn btn-primary" onclick="neuerLieferplan()">+ Neuer Plan</button>
       </div>
       <div class="card"><div class="table-container">
         <table><thead><tr>
           <th>Plan-Nr</th><th>Kunde</th><th>KW / Jahr</th><th>Lieferdatum</th>
-          <th>Positionen</th><th>Status</th><th>Aktionen</th>
+          <th>Positionen</th><th>Menge</th><th>Status</th><th>Aktionen</th>
         </tr></thead><tbody>
         ${plaene.map(p => `<tr>
-          <td>${p.plan_nr}</td><td>${p.kunden_name}</td>
+          <td><strong>${p.plan_nr}</strong></td>
+          <td>${p.kunden_name}</td>
           <td>KW ${p.lieferwoche} / ${p.lieferjahr}</td>
           <td>${p.lieferdatum ? fmtDate(p.lieferdatum) : '–'}</td>
-          <td>${p.anzahl_positionen}</td>
-          <td><span class="badge ${statusBadge(p.status)}">${p.status}</span></td>
+          <td class="text-center">${p.anzahl_positionen}</td>
+          <td class="text-right">${fmt(p.gesamt_menge)} kg</td>
           <td>
+            <span class="badge ${statusBadge(p.status)} ${p.status === 'ENTWURF' ? 'status-klickbar' : ''}"
+              ${p.status === 'ENTWURF' ? `onclick="lieferplanBestaetigen(${p.id},'${p.plan_nr}')" title="Klicken zum Bestätigen (→ AKTIV)"` : ''}
+            >${p.status}</span>
+          </td>
+          <td style="white-space:nowrap">
+            ${p.status === 'AKTIV' ? `<button class="btn btn-sm btn-primary" onclick="lieferscheinAusLieferplan(${p.id})">🚛 Lieferschein</button>` : ''}
             <a href="/api/lieferplanung/${p.id}/export" class="btn btn-sm btn-secondary">📥 CSV</a>
           </td>
         </tr>`).join('')}
         </tbody></table></div></div>`;
   } catch(e) { el.innerHTML = err(e); }
+}
+
+async function lieferplanBestaetigen(id, planNr) {
+  if (!confirm(`Lieferplan ${planNr} bestätigen und auf AKTIV setzen?`)) return;
+  try {
+    await put(`/lieferplanung/${id}/status`, { status: 'AKTIV' });
+    toast(`Lieferplan ${planNr} ist jetzt AKTIV`);
+    navigateTo('lieferplanung');
+  } catch(e) { toast(e.message, 'error'); }
 }
 
 async function neuerLieferplan() {
@@ -839,53 +855,109 @@ async function renderLieferscheine(el) {
     const ls = await get('/verkauf/lieferscheine');
     el.innerHTML = `
       <div class="page-header">
-        <h2>🚛 Lieferscheine</h2>
+        <h2>🚛 Lieferscheine (${ls.length})</h2>
         <button class="btn btn-primary" onclick="neuerLieferschein()">+ Neuer Lieferschein</button>
       </div>
       <div class="card"><div class="table-container">
         <table><thead><tr>
-          <th>LS-Nr</th><th>Datum</th><th>Kunde</th><th>Packstelle</th>
+          <th>LS-Nr</th><th>Datum</th><th>Kunde</th><th>Lieferplan</th><th>Packstelle</th>
           <th class="text-right">Betrag (netto)</th><th>Status</th><th>Aktionen</th>
         </tr></thead><tbody>
         ${ls.map(l => `<tr>
           <td><strong>${l.ls_nr}</strong></td>
           <td>${fmtDate(l.lieferdatum)}</td>
           <td>${l.kunden_name}</td>
+          <td>${l.plan_nr ? `<span class="badge badge-blue">${l.plan_nr}</span>` : '–'}</td>
           <td>${l.packstelle_name||'–'}</td>
           <td class="text-right">${fmtEur(l.gesamtbetrag)}</td>
           <td><span class="badge ${statusBadge(l.status)}">${l.status}</span></td>
           <td>
-            <a href="/api/verkauf/lieferscheine/${l.id}/pdf" target="_blank" class="btn btn-sm btn-secondary">📄 PDF</a>
+            <button class="btn btn-sm btn-secondary"
+              onclick="downloadPdf('/verkauf/lieferscheine/${l.id}/pdf','Lieferschein-${l.ls_nr}.pdf')">
+              📄 PDF
+            </button>
           </td>
         </tr>`).join('')}
         </tbody></table></div></div>`;
   } catch(e) { el.innerHTML = err(e); }
 }
 
-async function neuerLieferschein() {
-  const [kunden, packstellen] = await Promise.all([
-    get('/stammdaten/kunden?aktiv=true'), get('/stammdaten/packstellen')
+async function lieferscheinAusLieferplan(lieferplanId) {
+  // Direkt Lieferschein-Formular mit vorausgewähltem Plan öffnen
+  await neuerLieferschein(lieferplanId);
+}
+
+async function neuerLieferschein(vorausgewaehlterPlanId = null) {
+  const [kunden, packstellen, aktiveplaene] = await Promise.all([
+    get('/stammdaten/kunden?aktiv=true'),
+    get('/stammdaten/packstellen'),
+    get('/lieferplanung?status=AKTIV'),
   ]);
+
   openModal('Neuer Lieferschein', `
     <form id="ls-form" class="form-grid">
+      <div class="form-group" style="grid-column:1/-1">
+        <label>Lieferplan (nur AKTIV) <span class="text-muted">– optional</span></label>
+        <select name="lieferplan_id" id="ls-lieferplan-sel" onchange="lsLieferplanGewaehlt(this,${JSON.stringify(kunden)})">
+          <option value="">– kein Lieferplan –</option>
+          ${aktiveplaene.map(p => `<option value="${p.id}"
+            data-kunden-id="${p.kunden_id}"
+            data-lieferdatum="${p.lieferdatum||''}"
+            ${p.id == vorausgewaehlterPlanId ? 'selected' : ''}>
+            ${p.plan_nr} – ${p.kunden_name} (KW ${p.lieferwoche}/${p.lieferjahr})
+          </option>`).join('')}
+        </select>
+      </div>
       <div class="form-group"><label>Kunde *</label>
-        <select name="kunden_id" required>
+        <select name="kunden_id" id="ls-kunden-sel" required>
           ${kunden.map(k=>`<option value="${k.id}">${k.firmenname}</option>`).join('')}
         </select></div>
       <div class="form-group"><label>Packstelle</label>
         <select name="packstelle_id">
+          <option value="">– keine –</option>
           ${packstellen.map(p=>`<option value="${p.id}">${p.bezeichnung}</option>`).join('')}
         </select></div>
       <div class="form-group"><label>Lieferdatum *</label>
-        <input name="lieferdatum" type="date" value="${today()}" required></div>
+        <input name="lieferdatum" id="ls-datum" type="date" value="${today()}" required></div>
       <div class="form-group"><label>Fahrer</label><input name="fahrer"></div>
       <div class="form-group"><label>Kennzeichen</label><input name="kennzeichen"></div>
-      <div class="form-group"><label>Bemerkung</label><input name="bemerkung"></div>
+      <div class="form-group" style="grid-column:1/-1"><label>Bemerkung</label>
+        <input name="bemerkung"></div>
     </form>
-    <button class="btn btn-primary btn-block mt-2" onclick="
-      const d=Object.fromEntries(new FormData(document.getElementById('ls-form')));
-      post('/verkauf/lieferscheine',{...d,positionen:[]}).then(r=>{closeModal();toast('Lieferschein '+r.ls_nr+' erstellt');navigateTo('lieferscheine')}).catch(e=>toast(e.message,'error'))
-    ">Speichern</button>`);
+    <button class="btn btn-primary btn-block mt-2" onclick="saveLieferschein()">Speichern</button>`);
+
+  // Wenn Plan vorausgewählt: Felder direkt befüllen
+  if (vorausgewaehlterPlanId) {
+    const sel = document.getElementById('ls-lieferplan-sel');
+    if (sel) lsLieferplanGewaehlt(sel, kunden);
+  }
+}
+
+function lsLieferplanGewaehlt(sel, kunden) {
+  const opt = sel.options[sel.selectedIndex];
+  const kundenId  = opt.dataset.kundenId;
+  const lieferdatum = opt.dataset.lieferdatum;
+  const kundenSel = document.getElementById('ls-kunden-sel');
+  const datumIn   = document.getElementById('ls-datum');
+  if (kundenId && kundenSel) {
+    [...kundenSel.options].forEach(o => { o.selected = (o.value == kundenId); });
+  }
+  if (lieferdatum && datumIn) {
+    datumIn.value = lieferdatum.split('T')[0];
+  }
+}
+
+async function saveLieferschein() {
+  const d = Object.fromEntries(new FormData(document.getElementById('ls-form')));
+  // Leere Strings zu null
+  if (!d.lieferplan_id) d.lieferplan_id = null;
+  if (!d.packstelle_id) d.packstelle_id = null;
+  try {
+    const r = await post('/verkauf/lieferscheine', { ...d, positionen: [] });
+    closeModal();
+    toast(`Lieferschein ${r.ls_nr} erstellt`);
+    navigateTo('lieferscheine');
+  } catch(e) { toast(e.message, 'error'); }
 }
 
 // ============================================================
@@ -1553,10 +1625,13 @@ function err(e)    { return `<div class="error-msg">❌ ${e.message}</div>`; }
 
 function statusBadge(s) {
   const map = {
-    OFFEN:'badge-yellow', FREIGEGEBEN:'badge-blue', IN_LIEFERUNG:'badge-blue',
-    ABGESCHLOSSEN:'badge-green', STORNIERT:'badge-red', BEZAHLT:'badge-green',
-    ENTWURF:'badge-gray', VERRECHNET:'badge-blue', TEILBEZAHLT:'badge-yellow',
-    GEMAHNT:'badge-red', IN_BEARBEITUNG:'badge-blue', ABGELEHNT:'badge-red'
+    ENTWURF:'badge-gray', OFFEN:'badge-yellow',
+    FREIGEGEBEN:'badge-blue', IN_LIEFERUNG:'badge-blue', IN_BEARBEITUNG:'badge-blue',
+    AKTIV:'badge-green',
+    GELIEFERT:'badge-blue',
+    ABGERECHNET:'badge-green', ABGESCHLOSSEN:'badge-green', BEZAHLT:'badge-green',
+    VERRECHNET:'badge-blue', TEILBEZAHLT:'badge-yellow',
+    STORNIERT:'badge-red', GEMAHNT:'badge-red', ABGELEHNT:'badge-red',
   };
   return map[s] || 'badge-gray';
 }
