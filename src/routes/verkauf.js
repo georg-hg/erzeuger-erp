@@ -30,7 +30,7 @@ router.get('/lieferscheine', async (req, res, next) => {
     if (status)    { params.push(status);    sql += ` AND ls.status = $${params.length}`; }
     if (von)       { params.push(von);       sql += ` AND ls.lieferdatum >= $${params.length}`; }
     if (bis)       { params.push(bis);       sql += ` AND ls.lieferdatum <= $${params.length}`; }
-    sql += ' GROUP BY ls.id, k.firmenname, ps.bezeichnung ORDER BY ls.lieferdatum DESC';
+    sql += ' GROUP BY ls.id, k.firmenname, ps.bezeichnung, lp.plan_nr ORDER BY ls.lieferdatum DESC';
     const result = await db.query(sql, params);
     res.json(result.rows);
   } catch (err) { next(err); }
