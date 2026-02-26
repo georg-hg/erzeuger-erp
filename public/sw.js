@@ -1,5 +1,5 @@
 /* Service Worker – Erzeuger ERP */
-const CACHE = 'erzeuger-erp-v1';
+const CACHE = 'erzeuger-erp-v2';
 const STATIC = [
   '/',
   '/css/style.css',
